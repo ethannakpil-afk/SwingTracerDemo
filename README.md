@@ -14,6 +14,8 @@ reports.
   videos plus a metric comparison table with differences.
 - **Saved Reports** — persist analysis and comparison results server-side, then
   view or delete them later.
+- **Supabase-ready persistence** — optional Supabase Postgres + Storage support
+  for public deployments.
 - **Annotated output** — each result video is re-encoded to browser-friendly
   H.264.
 
@@ -91,6 +93,14 @@ SwingTracerDemo/
 
 For a full breakdown of the design, request flows, and data model, see
 [ARCHITECTURE.md](ARCHITECTURE.md).
+
+## Public Persistence With Supabase
+
+For a public deployment, use Supabase's free tier so saved reports and result
+videos survive Render restarts/redeploys.
+
+See [SUPABASE_SETUP.md](SUPABASE_SETUP.md) for the table, storage bucket, and
+Render environment variables.
 
 ## Notes
 

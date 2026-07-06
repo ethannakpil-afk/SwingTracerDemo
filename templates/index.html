@@ -255,7 +255,7 @@
     border: 1px solid var(--border-soft);
     border-radius: var(--radius);
     padding: 22px 24px;
-    width: min(560px, 94vw);
+    width: min(760px, 94vw);
     max-height: 84vh;
     overflow: auto;
     box-shadow: var(--shadow);
@@ -278,6 +278,71 @@
     color: var(--text);
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   }
+  .report-detail { display: grid; gap: 14px; }
+  .report-summary-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .report-stat {
+    background: var(--bg-soft);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    padding: 12px 14px;
+  }
+  .report-stat span {
+    display: block;
+    color: var(--muted-2);
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: .8px;
+    margin-bottom: 5px;
+  }
+  .report-stat b {
+    display: block;
+    color: var(--text);
+    font-size: 14px;
+    overflow-wrap: anywhere;
+  }
+  .report-section-title {
+    color: var(--muted);
+    font-size: 12px;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+    font-weight: 800;
+    margin: 4px 0 -4px;
+  }
+  .report-metric-table {
+    width: 100%;
+    border-collapse: collapse;
+    overflow: hidden;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    background: var(--bg-soft);
+  }
+  .report-metric-table th,
+  .report-metric-table td {
+    padding: 11px 12px;
+    border-bottom: 1px solid var(--border);
+    font-size: 13px;
+    text-align: center;
+  }
+  .report-metric-table th {
+    background: var(--panel-2);
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: .7px;
+    font-size: 11px;
+  }
+  .report-metric-table td:first-child,
+  .report-metric-table th:first-child { text-align: left; }
+  .report-metric-table tr:last-child td { border-bottom: none; }
+  .report-link {
+    color: var(--accent);
+    text-decoration: none;
+    overflow-wrap: anywhere;
+  }
+  .report-link:hover { text-decoration: underline; }
   .modal-close {
     background: var(--panel-2);
     color: var(--text);
@@ -827,7 +892,7 @@
   let selectedVideoFile = null;
   let lastOutputUrl     = null;
   let lastSingleResult  = null;   // { label, route, fileName, fileSize, outputVideo }
-  const library = [];   // { name, size, file, objectUrl }
+  let library = [];   // persisted media from /media: { id, name, size, url, created }
 
   /* ---------- Build tool buttons ---------- */
   TOOLS.forEach(tool => {
@@ -861,29 +926,93 @@
   }
   function hideLoader() { overlay.classList.remove("show"); }
 
+  function loadMediaLibrary() {
+    libraryCount.textContent = "Loading saved videos…";
+    return fetch("/media")
+      .then(r => r.json())
+      .then(data => {
+        if (data.error) { throw new Error(data.error); }
+        library = data.media || [];
+        renderLibrary();
+      })
+      .catch(err => {
+        console.error("Load media library error:", err);
+        libraryCount.textContent = "Could not load media library";
+        libraryList.innerHTML = '<div class="lib-empty">Media library unavailable.</div>';
+      });
+  }
+
+  function saveVideoToLibrary(file) {
+    const formData = new FormData();
+    formData.append("video", file);
+    formData.append("size", file.size);
+
+    return fetch("/media", { method: "POST", body: formData })
+      .then(r => r.json())
+      .then(data => {
+        if (data.error) { throw new Error(data.error); }
+        return loadMediaLibrary();
+      })
+      .catch(err => {
+        console.error("Save media error:", err);
+        setStatus("Loaded video, but saving to Media Library failed.", "error");
+      });
+  }
+
   function renderLibrary() {
     if (library.length === 0) {
       libraryCount.textContent = "No files saved yet";
-      libraryList.innerHTML = '<div class="lib-empty">Your uploaded videos will appear here.</div>';
+      libraryList.innerHTML = '<div class="lib-empty">Uploaded videos you save will appear here.</div>';
       return;
     }
     libraryCount.textContent = library.length + (library.length === 1 ? " file saved" : " files saved");
     libraryList.innerHTML = "";
-    library.forEach((item, i) => {
+    library.forEach((item) => {
       const row = document.createElement("div");
       row.className = "lib-item";
       row.innerHTML = `
-        <div class="meta"><b>${item.name}</b><span>${formatBytes(item.size)}</span></div>
+        <div class="meta"><b>${item.name}</b><span>${formatBytes(item.size || 0)}</span></div>
         <div class="file-actions">
-          <button class="small-btn" data-load="${i}">Load</button>
-          <button class="small-btn danger" data-del="${i}">Remove</button>
+          <button class="small-btn" data-load="${item.id}">Load</button>
+          <button class="small-btn danger" data-del="${item.id}">Remove</button>
         </div>`;
       libraryList.appendChild(row);
     });
     libraryList.querySelectorAll("[data-load]").forEach(b =>
-      b.addEventListener("click", () => loadVideo(library[+b.dataset.load].file, false)));
+      b.addEventListener("click", () => loadSavedMedia(b.dataset.load)));
     libraryList.querySelectorAll("[data-del]").forEach(b =>
-      b.addEventListener("click", () => { library.splice(+b.dataset.del, 1); renderLibrary(); }));
+      b.addEventListener("click", () => deleteSavedMedia(b.dataset.del)));
+  }
+
+  function loadSavedMedia(id) {
+    const item = library.find(x => String(x.id) === String(id));
+    if (!item || !item.url) return;
+
+    setStatus("Loading saved video…", "busy");
+    fetch(item.url)
+      .then(r => r.blob())
+      .then(blob => {
+        const file = new File([blob], item.name || "saved-video.mp4", { type: blob.type || "video/mp4" });
+        loadVideo(file, false);
+        setStatus("Loaded saved video: " + (item.name || "video"), "ready");
+      })
+      .catch(err => {
+        console.error("Load saved media error:", err);
+        setStatus("Could not load saved video.", "error");
+      });
+  }
+
+  function deleteSavedMedia(id) {
+    fetch("/media/" + id, { method: "DELETE" })
+      .then(r => r.json())
+      .then(data => {
+        if (data.error) { throw new Error(data.error); }
+        return loadMediaLibrary();
+      })
+      .catch(err => {
+        console.error("Delete media error:", err);
+        setStatus("Could not delete saved video.", "error");
+      });
   }
 
   function loadVideo(file, addToLibrary = true) {
@@ -906,11 +1035,10 @@
     downloadBtn.style.display = "none";
     saveSingleDataBtn.style.display = "none";
 
-    if (addToLibrary && !library.some(x => x.name === file.name && x.size === file.size)) {
-      library.unshift({ name: file.name, size: file.size, file });
-      renderLibrary();
-    }
     setStatus("Loaded: " + file.name, "ready");
+    if (addToLibrary) {
+      saveVideoToLibrary(file).then(() => setStatus("Loaded and saved: " + file.name, "ready"));
+    }
   }
 
   function clearAll() {
@@ -978,7 +1106,7 @@
     const open = libraryList.style.display === "flex";
     libraryList.style.display = open ? "none" : "flex";
     toggleLibraryBtn.textContent = open ? "Open" : "Close";
-    if (!open) renderLibrary();
+    if (!open) loadMediaLibrary();
   });
 
   /* ---------- Analysis ---------- */
@@ -1289,6 +1417,64 @@
     return isNaN(d) ? iso : d.toLocaleString();
   }
 
+  function escapeHtml(value) {
+    return String(value ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#039;");
+  }
+
+  function renderReportBody(rep) {
+    const data = rep.data || {};
+
+    if (rep.type === "compare") {
+      const rows = (data.metrics || []).map(m => {
+        const unit = m.unit ? " " + escapeHtml(m.unit) : "";
+        const diff = Number(m.difference || 0);
+        const diffClass = diff > 0 ? "diff-pos" : diff < 0 ? "diff-neg" : "diff-zero";
+        const sign = diff > 0 ? "+" : "";
+        return `
+          <tr>
+            <td>${escapeHtml(m.label)}</td>
+            <td><span class="val col-a">${escapeHtml(m.swing_1)}${unit}</span></td>
+            <td><span class="val col-b">${escapeHtml(m.swing_2)}${unit}</span></td>
+            <td><span class="val ${diffClass}">${sign}${escapeHtml(m.difference)}${unit}</span></td>
+          </tr>`;
+      }).join("");
+
+      return `
+        <div class="report-detail">
+          <div class="report-summary-grid">
+            <div class="report-stat"><span>Swing 1</span><b>${escapeHtml(data.swing_1 || "Not recorded")}</b></div>
+            <div class="report-stat"><span>Swing 2</span><b>${escapeHtml(data.swing_2 || "Not recorded")}</b></div>
+            <div class="report-stat"><span>Result Video 1</span><b>${data.output_video_1 ? `<a class="report-link" href="${escapeHtml(data.output_video_1)}" target="_blank">Open video</a>` : "Not saved"}</b></div>
+            <div class="report-stat"><span>Result Video 2</span><b>${data.output_video_2 ? `<a class="report-link" href="${escapeHtml(data.output_video_2)}" target="_blank">Open video</a>` : "Not saved"}</b></div>
+          </div>
+          <div class="report-section-title">Metric Comparison</div>
+          <table class="report-metric-table">
+            <thead><tr><th>Metric</th><th>Swing 1</th><th>Swing 2</th><th>Difference</th></tr></thead>
+            <tbody>${rows || '<tr><td colspan="4">No metrics saved.</td></tr>'}</tbody>
+          </table>
+        </div>`;
+    }
+
+    if (rep.type === "analysis") {
+      return `
+        <div class="report-detail">
+          <div class="report-summary-grid">
+            <div class="report-stat"><span>Analysis</span><b>${escapeHtml(data.analysis || "Analysis")}</b></div>
+            <div class="report-stat"><span>Source File</span><b>${escapeHtml(data.source_file || "Not recorded")}</b></div>
+            <div class="report-stat"><span>File Size</span><b>${data.source_size_bytes ? formatBytes(Number(data.source_size_bytes)) : "Not recorded"}</b></div>
+            <div class="report-stat"><span>Result Video</span><b>${data.result_video ? `<a class="report-link" href="${escapeHtml(data.result_video)}" target="_blank">Open video</a>` : "Not saved"}</b></div>
+          </div>
+        </div>`;
+    }
+
+    return `<div class="report-pre">${escapeHtml(JSON.stringify(data, null, 2))}</div>`;
+  }
+
   // POST a report to the server. Returns a promise.
   function saveReportToServer(type, title, data) {
     return fetch("/reports", {
@@ -1346,7 +1532,7 @@
         if (rep.error) { return; }
         reportModalTitle.textContent = rep.title || "Report";
         reportModalWhen.textContent = (rep.type ? rep.type.toUpperCase() + " · " : "") + fmtDate(rep.created);
-        reportModalBody.textContent = JSON.stringify(rep.data, null, 2);
+        reportModalBody.innerHTML = renderReportBody(rep);
         reportModal.classList.add("show");
       })
       .catch(err => console.error("View report error:", err));
@@ -1364,7 +1550,7 @@
   reportModal.addEventListener("click", e => { if (e.target === reportModal) reportModal.classList.remove("show"); });
 
   /* ---------- Init ---------- */
-  renderLibrary();
+  loadMediaLibrary();
   loadReports();
   setStatus("System ready", "ready");
   setCompareStatus("Upload two swings to compare", "ready");
